@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ASCII Lilies</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      min-height: 100vh;
+      background: #000000;
+      overflow: hidden;
+      font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace;
+      color: #f7c7da;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+
+    .dedication {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      text-align: center;
+      font-size: clamp(12px, 2vw, 16px);
+      letter-spacing: 0.08em;
+      color: rgba(255, 224, 238, 0.92);
+      text-shadow: 0 0 12px rgba(255, 110, 165, 0.5);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 1.4s ease;
+      max-width: 90vw;
+      white-space: pre-wrap;
+      z-index: 5;
+    }
+
+    .dedication.visible {
+      opacity: 1;
+    }
+
+    .controls {
+      position: fixed;
+      right: 12px;
+      bottom: 12px;
+      display: flex;
+      gap: 8px;
+      z-index: 10;
+      opacity: 0.38;
+      transition: opacity 0.25s ease;
+    }
+
+    .controls:hover,
+    .controls:focus-within {
+      opacity: 1;
+    }
+
+    .btn {
+      background: rgba(16, 10, 13, 0.86);
+      color: #f7c7da;
+      border: 1px solid rgba(255, 145, 190, 0.32);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-family: inherit;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+    }
+
+    .btn:hover {
+      background: rgba(58, 22, 38, 0.95);
+      border-color: rgba(255, 165, 205, 0.75);
+    }
+
+    .btn:active {
+      transform: scale(0.96);
+    }
+
+    .note-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+      padding: 20px;
+    }
+
+    .note-modal.open {
+      display: flex;
+    }
+
+    .note-card {
+      width: 100%;
+      max-width: 380px;
+      background: #0d090b;
+      border: 1px solid rgba(255, 150, 192, 0.35);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.85);
+    }
+
+    .note-card h2 {
+      font-size: 14px;
+      font-weight: 600;
+      color: #ffd6e6;
+      margin-bottom: 10px;
+    }
+
+    .note-card input {
+      width: 100%;
+      background: #161013;
+      border: 1px solid rgba(255, 150, 192, 0.28);
+      border-radius: 8px;
+      padding: 10px 12px;
+      color: #fff;
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      margin-bottom: 12px;
+    }
+
+    .note-card input:focus {
+      border-color: #ff8ab8;
+    }
+
+    .note-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="asciiCanvas"></canvas>
+  <div id="dedication" class="dedication"></div>
+
+  <div class="controls">
+    <button class="btn" id="replayBtn" title="Replay bloom animation">↻ Replay</button>
+    <button class="btn" id="noteBtn" title="Add a custom dedication note">✎ Note</button>
+  </div>
+
+  <div class="note-modal" id="noteModal">
+    <div class="note-card">
+      <h2>Add a dedication note</h2>
+      <input id="noteInput" type="text" maxlength="90" placeholder="e.g. For you 🌸" />
+      <div class="note-actions">
+        <button class="btn" id="cancelNoteBtn">Cancel</button>
+        <button class="btn" id="saveNoteBtn">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById('asciiCanvas');
+      const sctx = canvas.getContext('2d');
+
+      const artCanvas = document.createElement('canvas');
+      const actx = artCanvas.getContext('2d');
+
+      const dedicationEl = document.getElementById('dedication');
+      const replayBtn = document.getElementById('replayBtn');
+      const noteBtn = document.getElementById('noteBtn');
+      const noteModal = document.getElementById('noteModal');
+      const noteInput = document.getElementById('noteInput');
+      const cancelNoteBtn = document.getElementById('cancelNoteBtn');
+      const saveNoteBtn = document.getElementById('saveNoteBtn');
+
+      // Rich organic ASCII character ramps matching crisp botanical texture
+      const FOLIAGE_RAMP = ' .,:;cxokXO*#@';
+      const PETAL_RAMP   = ' .,:;+*oxXO#%@';
+      const WHITE_RAMP   = ' .,:;+*oO#%@';
+
+      let dpr = 1;
+      let width = 0;
+      let height = 0;
+      let fontSize = 8;
+      let cellW = 4.8;
+      let cellH = 8;
+      let cols = 0;
+      let rows = 0;
+      let artW = 0;
+      let artH = 0;
+      let startTime = null;
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(t) {
+        t = clamp(t, 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.45;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function hash2D(x, y) {
+        const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+        return n - Math.floor(n);
+      }
+
+      let customMessage = '';
+      try {
+        const params = new URLSearchParams(window.location.search || '');
+        customMessage = params.get('msg') || '';
+      } catch (_) {}
+      if (customMessage) {
+        dedicationEl.textContent = customMessage;
+      }
+
+      function getViewportSize() {
+        const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 0, height: 0 };
+        const w = Math.round(rect.width || window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0);
+        const h = Math.round(rect.height || window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0);
+        return { w, h };
+      }
+
+      function resize(forcedW, forcedH) {
+        const vp = (forcedW && forcedH) ? { w: forcedW, h: forcedH } : getViewportSize();
+        if (vp.w <= 0 || vp.h <= 0) return false;
+
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = vp.w;
+        height = vp.h;
+
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        fontSize = clamp(Math.floor(Math.min(width / 70, height / 64)), 6, 11);
+        sctx.font = `bold ${fontSize}px Menlo, Consolas, "DejaVu Sans Mono", monospace`;
+        sctx.textBaseline = 'top';
+        const measured = sctx.measureText('M').width;
+        cellW = (measured && measured > 1) ? measured : fontSize * 0.6;
+        cellH = fontSize;
+
+        cols = Math.max(40, Math.floor(width / cellW));
+        rows = Math.max(36, Math.floor(height / cellH));
+
+        // High-res square-aspect art buffer for crisp 2x2 supersampled ASCII
+        const artScale = clamp(440 / Math.max(width, height), 0.45, 1.0);
+        artW = Math.max(220, Math.round(width * artScale));
+        artH = Math.max(220, Math.round(height * artScale));
+        artCanvas.width = artW;
+        artCanvas.height = artH;
+        return true;
+      }
+
+      // -------------------------------------------------------------------------
+      // Botanical Bouquet Composition (layered back-to-front for 3D depth)
+      // -------------------------------------------------------------------------
+
+      // Stems: depth = 0 (back shadow), 1 (mid), 2 (front sunlit)
+      // Bottom handle stays tightly gathered around x=0.505..0.525, y=0.76..0.93
+      const STEMS = [
+        // Deep back stems
+        { x0: 0.515, y0: 0.93, cx: 0.485, cy: 0.67, x1: 0.420, y1: 0.26, w: 3.1, delay: 0.00, dur: 1.7, depth: 0 },
+        { x0: 0.520, y0: 0.93, cx: 0.545, cy: 0.66, x1: 0.575, y1: 0.21, w: 3.0, delay: 0.04, dur: 1.7, depth: 0 },
+        { x0: 0.510, y0: 0.93, cx: 0.435, cy: 0.68, x1: 0.305, y1: 0.39, w: 2.7, delay: 0.08, dur: 1.7, depth: 0 },
+        { x0: 0.524, y0: 0.93, cx: 0.595, cy: 0.67, x1: 0.720, y1: 0.33, w: 2.7, delay: 0.10, dur: 1.7, depth: 0 },
+        // Mid stems
+        { x0: 0.508, y0: 0.93, cx: 0.470, cy: 0.66, x1: 0.375, y1: 0.25, w: 3.2, delay: 0.06, dur: 1.8, depth: 1 },
+        { x0: 0.517, y0: 0.93, cx: 0.515, cy: 0.63, x1: 0.515, y1: 0.19, w: 3.2, delay: 0.03, dur: 1.8, depth: 1 },
+        { x0: 0.523, y0: 0.93, cx: 0.568, cy: 0.65, x1: 0.650, y1: 0.26, w: 3.0, delay: 0.09, dur: 1.8, depth: 1 },
+        { x0: 0.506, y0: 0.92, cx: 0.415, cy: 0.69, x1: 0.235, y1: 0.41, w: 2.6, delay: 0.15, dur: 1.7, depth: 1 },
+        { x0: 0.525, y0: 0.92, cx: 0.605, cy: 0.69, x1: 0.750, y1: 0.52, w: 2.6, delay: 0.17, dur: 1.7, depth: 1 },
+        // White spray & collar twigs
+        { x0: 0.509, y0: 0.91, cx: 0.405, cy: 0.72, x1: 0.265, y1: 0.56, w: 2.3, delay: 0.22, dur: 1.6, depth: 1 },
+        { x0: 0.514, y0: 0.91, cx: 0.455, cy: 0.71, x1: 0.365, y1: 0.54, w: 2.3, delay: 0.24, dur: 1.6, depth: 1 },
+        // Front hero stems
+        { x0: 0.513, y0: 0.93, cx: 0.492, cy: 0.65, x1: 0.475, y1: 0.37, w: 3.3, delay: 0.12, dur: 1.8, depth: 2 },
+        { x0: 0.522, y0: 0.93, cx: 0.578, cy: 0.67, x1: 0.665, y1: 0.46, w: 3.4, delay: 0.14, dur: 1.8, depth: 2 },
+        { x0: 0.518, y0: 0.93, cx: 0.518, cy: 0.76, x1: 0.518, y1: 0.58, w: 3.5, delay: 0.02, dur: 1.5, depth: 2 },
+      ];
+
+      // Lush overlapping lily leaves with 3D two-tone blade shading (back, mid, front)
+      const LEAVES = [
+        // Back shadow collar foliage
+        { x: 0.495, y: 0.74, angle: -2.42, len: 0.165, wid: 0.028, curve: -0.18, delay: 0.38, depth: 0 },
+        { x: 0.535, y: 0.74, angle: -0.72, len: 0.165, wid: 0.028, curve:  0.18, delay: 0.40, depth: 0 },
+        { x: 0.475, y: 0.68, angle: -2.65, len: 0.175, wid: 0.027, curve: -0.22, delay: 0.48, depth: 0 },
+        { x: 0.555, y: 0.68, angle: -0.50, len: 0.175, wid: 0.027, curve:  0.22, delay: 0.50, depth: 0 },
+        { x: 0.440, y: 0.61, angle: -2.50, len: 0.155, wid: 0.025, curve: -0.15, delay: 0.62, depth: 0 },
+        { x: 0.585, y: 0.61, angle: -0.65, len: 0.155, wid: 0.025, curve:  0.15, delay: 0.64, depth: 0 },
+        // Mid dense foliage
+        { x: 0.502, y: 0.77, angle: -2.20, len: 0.145, wid: 0.026, curve: -0.14, delay: 0.44, depth: 1 },
+        { x: 0.530, y: 0.77, angle: -0.94, len: 0.145, wid: 0.026, curve:  0.14, delay: 0.46, depth: 1 },
+        { x: 0.468, y: 0.65, angle: -2.05, len: 0.145, wid: 0.025, curve: -0.12, delay: 0.68, depth: 1 },
+        { x: 0.562, y: 0.65, angle: -1.08, len: 0.145, wid: 0.025, curve:  0.12, delay: 0.70, depth: 1 },
+        { x: 0.390, y: 0.60, angle: -2.78, len: 0.145, wid: 0.024, curve: -0.20, delay: 0.80, depth: 1 },
+        { x: 0.635, y: 0.59, angle: -0.38, len: 0.145, wid: 0.024, curve:  0.20, delay: 0.82, depth: 1 },
+        { x: 0.445, y: 0.50, angle: -2.30, len: 0.125, wid: 0.022, curve: -0.15, delay: 0.95, depth: 1 },
+        { x: 0.578, y: 0.49, angle: -0.84, len: 0.125, wid: 0.022, curve:  0.15, delay: 0.98, depth: 1 },
+        { x: 0.340, y: 0.47, angle: -2.62, len: 0.115, wid: 0.020, curve: -0.16, delay: 1.08, depth: 1 },
+        { x: 0.675, y: 0.41, angle: -0.52, len: 0.115, wid: 0.020, curve:  0.16, delay: 1.12, depth: 1 },
+        // Front sunlit leaves & collar tufts
+        { x: 0.512, y: 0.71, angle: -1.85, len: 0.135, wid: 0.026, curve: -0.10, delay: 0.60, depth: 2 },
+        { x: 0.524, y: 0.70, angle: -1.28, len: 0.135, wid: 0.026, curve:  0.10, delay: 0.62, depth: 2 },
+        { x: 0.488, y: 0.63, angle: -2.35, len: 0.140, wid: 0.025, curve: -0.18, delay: 0.76, depth: 2 },
+        { x: 0.542, y: 0.62, angle: -0.78, len: 0.140, wid: 0.025, curve:  0.18, delay: 0.78, depth: 2 },
+        { x: 0.515, y: 0.56, angle: -1.62, len: 0.120, wid: 0.022, curve:  0.08, delay: 0.92, depth: 2 },
+        { x: 0.425, y: 0.55, angle: -2.55, len: 0.125, wid: 0.022, curve: -0.15, delay: 1.02, depth: 2 },
+        { x: 0.605, y: 0.55, angle: -0.58, len: 0.125, wid: 0.022, curve:  0.15, delay: 1.04, depth: 2 },
+      ];
+
+      // Graceful arching 3D white blossom sprays (cupped petals with warm shadow undersides)
+      const WHITE_SPRAYS = [
+        // Bottom-left arching white cascade (very iconic in f10.png!)
+        {
+          delay: 2.25,
+          depth: 1,
+          blooms: [
+            { x: 0.285, y: 0.555, r: 0.032, tilt: 0.90, rot: -0.3 },
+            { x: 0.252, y: 0.542, r: 0.035, tilt: 0.85, rot: -0.6 },
+            { x: 0.222, y: 0.560, r: 0.034, tilt: 0.82, rot: -1.1 },
+            { x: 0.208, y: 0.592, r: 0.030, tilt: 0.78, rot: -1.4 },
+            { x: 0.200, y: 0.628, r: 0.026, tilt: 0.74, rot: -1.6 },
+            { x: 0.194, y: 0.660, r: 0.021, tilt: 0.70, rot: -1.8 },
+          ],
+        },
+        // Inner-left upright white spray
+        {
+          delay: 2.45,
+          depth: 1,
+          blooms: [
+            { x: 0.392, y: 0.505, r: 0.030, tilt: 0.92, rot:  0.2 },
+            { x: 0.372, y: 0.542, r: 0.033, tilt: 0.88, rot: -0.2 },
+            { x: 0.396, y: 0.576, r: 0.030, tilt: 0.85, rot:  0.4 },
+            { x: 0.365, y: 0.608, r: 0.027, tilt: 0.80, rot: -0.5 },
+            { x: 0.388, y: 0.638, r: 0.022, tilt: 0.75, rot:  0.1 },
+          ],
+        },
+        // Upper-left white cluster tucked behind pink lilies
+        {
+          delay: 2.60,
+          depth: 0,
+          blooms: [
+            { x: 0.355, y: 0.275, r: 0.029, tilt: 0.85, rot: -0.4 },
+            { x: 0.388, y: 0.285, r: 0.031, tilt: 0.88, rot:  0.1 },
+            { x: 0.372, y: 0.315, r: 0.027, tilt: 0.82, rot: -0.2 },
+          ],
+        },
+        // Center white cluster overlapping stems
+        {
+          delay: 2.75,
+          depth: 2,
+          blooms: [
+            { x: 0.542, y: 0.420, r: 0.033, tilt: 0.92, rot:  0.3 },
+            { x: 0.572, y: 0.436, r: 0.030, tilt: 0.88, rot:  0.7 },
+            { x: 0.515, y: 0.452, r: 0.028, tilt: 0.86, rot: -0.2 },
+          ],
+        },
+        // Top-right white cluster
+        {
+          delay: 2.50,
+          depth: 1,
+          blooms: [
+            { x: 0.658, y: 0.272, r: 0.032, tilt: 0.88, rot:  0.4 },
+            { x: 0.692, y: 0.292, r: 0.033, tilt: 0.85, rot:  0.8 },
+            { x: 0.678, y: 0.326, r: 0.029, tilt: 0.84, rot:  0.2 },
+            { x: 0.722, y: 0.325, r: 0.026, tilt: 0.80, rot:  1.1 },
+          ],
+        },
+        // Lower-right white spray
+        {
+          delay: 2.85,
+          depth: 1,
+          blooms: [
+            { x: 0.742, y: 0.502, r: 0.032, tilt: 0.88, rot:  0.6 },
+            { x: 0.770, y: 0.528, r: 0.029, tilt: 0.82, rot:  0.9 },
+            { x: 0.785, y: 0.558, r: 0.024, tilt: 0.78, rot:  1.2 },
+          ],
+        },
+      ];
+
+      // Unified 3D Lily Blooms:
+      // Each starts as a green ribbed bud (1.2s..2.6s), blushes rose, and organically peels open!
+      // maxOpen < 1 keeps a flower in realistic bud / half-open state (matching f10.png!)
+      const LILIES = [
+        // Back / upper buds & crown blooms
+        { x: 0.515, y: 0.185, size: 0.112, budAng: -1.55, rot: -0.18, tilt: 0.82, growAt: 1.25, openAt: 3.60, maxOpen: 0.92, depth: 0, palette: 'blush' },
+        { x: 0.578, y: 0.205, size: 0.095, budAng: -1.25, rot:  0.35, tilt: 0.80, growAt: 1.35, openAt: 4.10, maxOpen: 0.28, depth: 0, palette: 'bud' },
+        { x: 0.720, y: 0.325, size: 0.088, budAng: -0.82, rot:  0.65, tilt: 0.80, growAt: 1.40, openAt: 4.00, maxOpen: 0.15, depth: 0, palette: 'bud' },
+
+        // Far-left iconic dusty-rose half-open bud pointing up-left (f10.png left!)
+        { x: 0.232, y: 0.395, size: 0.118, budAng: -2.42, rot: -2.42, tilt: 0.85, growAt: 1.38, openAt: 3.10, maxOpen: 0.22, depth: 1, palette: 'copper' },
+
+        // Top-left & Top-right main lilies
+        { x: 0.388, y: 0.245, size: 0.132, budAng: -1.88, rot: -0.42, tilt: 0.88, growAt: 1.28, openAt: 3.25, maxOpen: 1.00, depth: 1, palette: 'coral' },
+        { x: 0.635, y: 0.250, size: 0.128, budAng: -1.22, rot:  0.46, tilt: 0.86, growAt: 1.32, openAt: 3.45, maxOpen: 1.00, depth: 1, palette: 'blush' },
+
+        // Mid-left lush lily
+        { x: 0.325, y: 0.390, size: 0.132, budAng: -2.12, rot: -0.72, tilt: 0.87, growAt: 1.36, openAt: 3.65, maxOpen: 1.00, depth: 2, palette: 'coral' },
+
+        // Center overlapping lily
+        { x: 0.488, y: 0.345, size: 0.135, budAng: -1.58, rot:  0.14, tilt: 0.91, growAt: 1.30, openAt: 3.90, maxOpen: 1.00, depth: 2, palette: 'hero' },
+
+        // Hero bottom-right wide open 6-petal lily (blooms early & prominently!)
+        { x: 0.668, y: 0.455, size: 0.142, budAng: -0.95, rot:  0.24, tilt: 0.94, growAt: 1.22, openAt: 2.85, maxOpen: 1.00, depth: 2, palette: 'hero' },
+      ];
+
+      const PALETTES = {
+        hero:   { tip: '#fff3f7', edge: '#ffd2e3', mid: '#f07ca6', inner: '#cc3e72', core: '#73163b' },
+        coral:  { tip: '#fff0f4', edge: '#ffcadc', mid: '#e87099', inner: '#bf3768', core: '#681234' },
+        blush:  { tip: '#ffffff', edge: '#ffe0ec', mid: '#f592b4', inner: '#d65183', core: '#7a1c44' },
+        copper: { tip: '#f5cfc8', edge: '#dfa39b', mid: '#ba726c', inner: '#8a4846', core: '#542628' },
+        bud:    { tip: '#e8d89c', edge: '#cfe278', mid: '#9bc448', inner: '#689228', core: '#3c5e14' },
+      };
+
+      function toArtPx(nx, ny, box, swayX = 0) {
+        return {
+          x: box.x + (nx + swayX) * box.size,
+          y: box.y + ny * box.size,
+        };
+      }
+
+      function drawStem(ctx, stem, progress, box, time) {
+        if (progress <= 0) return;
+        const p = easeOutCubic(Math.max(0.05, progress));
+        const steps = 28;
+        const maxStep = Math.max(1, Math.floor(steps * p));
+        const depthMul = stem.depth === 0 ? 0.62 : (stem.depth === 1 ? 0.88 : 1.08);
+
+        ctx.lineCap = 'round';
+        for (let i = 0; i < maxStep; i++) {
+          const t0 = i / steps;
+          const t1 = (i + 1) / steps;
+
+          const sf0 = Math.max(0, (t0 - 0.15) / 0.85);
+          const sf1 = Math.max(0, (t1 - 0.15) / 0.85);
+          const sway0 = Math.sin(time * 1.05 + stem.x1 * 4) * 0.008 * sf0 * sf0;
+          const sway1 = Math.sin(time * 1.05 + stem.x1 * 4) * 0.008 * sf1 * sf1;
+
+          const x0 = (1 - t0) * (1 - t0) * stem.x0 + 2 * (1 - t0) * t0 * stem.cx + t0 * t0 * stem.x1;
+          const y0 = (1 - t0) * (1 - t0) * stem.y0 + 2 * (1 - t0) * t0 * stem.cy + t0 * t0 * stem.y1;
+          const x1 = (1 - t1) * (1 - t1) * stem.x0 + 2 * (1 - t1) * t1 * stem.cx + t1 * t1 * stem.x1;
+          const y1 = (1 - t1) * (1 - t1) * stem.y0 + 2 * (1 - t1) * t1 * stem.cy + t1 * t1 * stem.y1;
+
+          const p0 = toArtPx(x0, y0, box, sway0);
+          const p1 = toArtPx(x1, y1, box, sway1);
+
+          const r = clamp(Math.floor((74 + (1 - t0) * 56) * depthMul), 20, 220);
+          const g = clamp(Math.floor((145 + (1 - t0 * 0.4) * 72) * depthMul), 40, 245);
+          const b = clamp(Math.floor((24 + (1 - t0) * 20) * depthMul), 8, 120);
+
+          ctx.strokeStyle = `rgb(${r},${g},${b})`;
+          ctx.lineWidth = Math.max(1.5, stem.w * box.scale * (1 - t0 * 0.25));
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+
+          // Subtle highlight fiber along sunlit front stems
+          if (stem.depth === 2 && i % 2 === 0) {
+            ctx.strokeStyle = 'rgba(182, 232, 82, 0.35)';
+            ctx.lineWidth = Math.max(0.7, box.scale * 0.65);
+            ctx.beginPath();
+            ctx.moveTo(p0.x - box.scale * 0.6, p0.y);
+            ctx.lineTo(p1.x - box.scale * 0.6, p1.y);
+            ctx.stroke();
+          }
+        }
+      }
+
+      function drawLeaf(ctx, leaf, progress, box, time) {
+        if (progress <= 0) return;
+        const p = easeOutCubic(progress);
+        const sway = Math.sin(time * 1.15 + leaf.y * 5 + leaf.x * 3) * 0.007 * (1 - leaf.y);
+        const base = toArtPx(leaf.x, leaf.y, box, sway);
+        const len = leaf.len * box.size * p;
+        const wid = leaf.wid * box.size * p;
+        const angle = leaf.angle + Math.sin(time * 1.25 + leaf.x * 7) * 0.032;
+        const bend = leaf.curve * wid * 2.2;
+
+        const c0 = leaf.depth === 0 ? '#214812' : (leaf.depth === 1 ? '#367218' : '#468a22');
+        const c1 = leaf.depth === 0 ? '#3f7c1e' : (leaf.depth === 1 ? '#6db42a' : '#82ca36');
+        const c2 = leaf.depth === 0 ? '#5ea028' : (leaf.depth === 1 ? '#a4dc42' : '#c4ee56');
+
+        ctx.save();
+        ctx.translate(base.x, base.y);
+        ctx.rotate(angle);
+
+        // Shaded lower blade half
+        const gradDark = ctx.createLinearGradient(0, 0, len, 0);
+        gradDark.addColorStop(0.0, c0);
+        gradDark.addColorStop(0.6, c1);
+        gradDark.addColorStop(1.0, c2);
+        ctx.fillStyle = gradDark;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(len * 0.45, -wid + bend * 0.4, len, bend);
+        ctx.quadraticCurveTo(len * 0.45, wid + bend * 0.4, 0, 0);
+        ctx.fill();
+
+        // Sunlit upper blade half along midrib for 3D leaf fold
+        const gradLight = ctx.createLinearGradient(0, 0, len, 0);
+        gradLight.addColorStop(0.0, c1);
+        gradLight.addColorStop(0.75, c2);
+        gradLight.addColorStop(1.0, '#d8f66e');
+        ctx.fillStyle = gradLight;
+        ctx.globalAlpha = leaf.depth === 0 ? 0.35 : 0.65;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(len * 0.45, -wid + bend * 0.4, len, bend);
+        ctx.quadraticCurveTo(len * 0.50, bend * 0.35, 0, 0);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        ctx.restore();
+      }
+
+      function drawWhiteSpray(ctx, spray, elapsed, box, time) {
+        const baseP = (elapsed - spray.delay) / 1.15;
+        if (baseP <= 0) return;
+
+        const dim = spray.depth === 0 ? 0.78 : 1.0;
+
+        for (let i = 0; i < spray.blooms.length; i++) {
+          const b = spray.blooms[i];
+          const p = easeOutBack(baseP - i * 0.13);
+          if (p <= 0) continue;
+
+          const sway = Math.sin(time * 1.1 + b.y * 5) * 0.008 * (1 - b.y);
+          const pos = toArtPx(b.x, b.y, box, sway);
+          const r = b.r * box.size * p;
+
+          ctx.save();
+          ctx.translate(pos.x, pos.y);
+          ctx.rotate(b.rot + Math.sin(time * 1.15 + i) * 0.04);
+          ctx.scale(1, b.tilt);
+
+          // Soft shadow backing so white clusters separate cleanly from stems/lilies
+          ctx.fillStyle = 'rgba(18, 14, 16, 0.45)';
+          ctx.beginPath();
+          ctx.arc(0, r * 0.15, r * 0.92, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 5 cupped petals with cool taupe-grey underside and warm sunlit white rim
+          for (let k = 0; k < 5; k++) {
+            const a = (k * Math.PI * 2) / 5;
+            const lightFactor = 0.85 + 0.15 * Math.sin(a - 0.8);
+            ctx.save();
+            ctx.rotate(a);
+
+            const grad = ctx.createRadialGradient(r * 0.30, 0, r * 0.05, r * 0.48, 0, r * 0.72);
+            const vTop = Math.round(255 * dim * lightFactor);
+            const vMid = Math.round(234 * dim * lightFactor);
+            const vOut = Math.round(182 * dim * lightFactor);
+            grad.addColorStop(0.0, `rgb(${vTop},${Math.round(vTop * 0.97)},${Math.round(vTop * 0.95)})`);
+            grad.addColorStop(0.6, `rgb(${vMid},${Math.round(vMid * 0.95)},${Math.round(vMid * 0.92)})`);
+            grad.addColorStop(1.0, `rgba(${vOut},${Math.round(vOut * 0.90)},${Math.round(vOut * 0.88)},0.35)`);
+
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.ellipse(r * 0.46, 0, r * 0.56, r * 0.35, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Olive-cream flower center
+          ctx.fillStyle = spray.depth === 0 ? '#9c9874' : '#d6cf9e';
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(1.1, r * 0.22), 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+        }
+      }
+
+      function drawLily(ctx, lily, elapsed, box, time) {
+        const growP = easeOutCubic((elapsed - lily.growAt) / 0.95);
+        if (growP <= 0) return;
+
+        // Open progress: 0 = tight green/blush bud, 1 = fully unfurled 6-petal lily
+        const rawOpen = smoothstep((elapsed - lily.openAt) / 1.55) * lily.maxOpen;
+        const sway = Math.sin(time * 1.05 + lily.y * 4 + lily.x * 2) * 0.0085 * (1 - lily.y);
+        const center = toArtPx(lily.x, lily.y, box, sway);
+
+        const pal = PALETTES[lily.palette];
+        const depthDim = lily.depth === 0 ? 0.78 : (lily.depth === 1 ? 0.92 : 1.0);
+
+        // Size grows from bud size (~0.62) to full bloom size (1.0)
+        const r = lily.size * box.size * growP * lerp(0.62, 1.0, rawOpen);
+
+        ctx.save();
+        ctx.translate(center.x, center.y);
+
+        // Rotate smoothly from bud pointing angle toward flower orientation as it opens
+        const curRot = lerp(lily.budAng, lily.rot, rawOpen) + Math.sin(time * 1.15 + lily.x * 5) * 0.028;
+        ctx.rotate(curRot);
+        ctx.scale(1, lerp(0.85, lily.tilt, rawOpen));
+
+        // Soft ambient occlusion shadow behind open flower
+        if (rawOpen > 0.25) {
+          ctx.fillStyle = `rgba(12, 4, 8, ${0.42 * rawOpen})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Draw 6 petals:
+        // When rawOpen=0, all 6 petals cluster closely around angle=0 (forming a 3D ribbed bud!)
+        // As rawOpen->1, petals fan out to full 60° radial star angles!
+        for (let layer = 0; layer < 2; layer++) {
+          for (let i = 0; i < 3; i++) {
+            const targetAngle = (i * Math.PI * 2) / 3 + (layer * Math.PI) / 3;
+            // Wrap shortest path around 0 when folding into bud
+            let foldedOffset = targetAngle;
+            if (foldedOffset > Math.PI) foldedOffset -= Math.PI * 2;
+            const spreadAngle = lerp(foldedOffset * 0.10, targetAngle, rawOpen);
+
+            ctx.save();
+            ctx.rotate(spreadAngle);
+
+            const petalLen = r * lerp(1.05, layer === 0 ? 0.93 : 1.0, rawOpen);
+            const petalWid = r * lerp(0.24, layer === 0 ? 0.34 : 0.37, rawOpen);
+
+            // Blend from green-bud colors to lily petal palette as it opens
+            const blushMix = clamp(rawOpen * 1.6 + (lily.palette === 'copper' ? 0.65 : 0), 0, 1);
+
+            const grad = ctx.createLinearGradient(0, 0, petalLen, 0);
+            if (blushMix < 0.35 && lily.palette !== 'copper') {
+              grad.addColorStop(0.0, '#4f8822');
+              grad.addColorStop(0.55, '#8ec83c');
+              grad.addColorStop(1.0, '#cde86a');
+            } else {
+              grad.addColorStop(0.0, pal.core);
+              grad.addColorStop(0.22, pal.inner);
+              grad.addColorStop(0.62, pal.mid);
+              grad.addColorStop(0.86, pal.edge);
+              grad.addColorStop(1.0, pal.tip);
+            }
+
+            ctx.globalAlpha = depthDim;
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            // Organic pointed lily petal curve with gently tapered tip
+            ctx.bezierCurveTo(
+              petalLen * 0.24, -petalWid * 0.98,
+              petalLen * 0.68, -petalWid * 0.56,
+              petalLen, 0
+            );
+            ctx.bezierCurveTo(
+              petalLen * 0.68, petalWid * 0.56,
+              petalLen * 0.24, petalWid * 0.98,
+              0, 0
+            );
+            ctx.fill();
+
+            // 3D curved petal shading: subtle darker lower fold + lighter upper ridge
+            if (rawOpen > 0.3) {
+              ctx.fillStyle = 'rgba(255, 240, 246, 0.22)';
+              ctx.beginPath();
+              ctx.moveTo(petalLen * 0.12, 0);
+              ctx.bezierCurveTo(
+                petalLen * 0.35, -petalWid * 0.55,
+                petalLen * 0.72, -petalWid * 0.30,
+                petalLen * 0.95, 0
+              );
+              ctx.lineTo(petalLen * 0.12, 0);
+              ctx.fill();
+
+              // Deep crimson central midrib furrow
+              ctx.strokeStyle = pal.core;
+              ctx.globalAlpha = 0.62 * depthDim * rawOpen;
+              ctx.lineWidth = Math.max(0.9, box.scale * 0.85);
+              ctx.beginPath();
+              ctx.moveTo(petalLen * 0.06, 0);
+              ctx.lineTo(petalLen * 0.76, 0);
+              ctx.stroke();
+
+              // Stargazer lily speckles
+              ctx.fillStyle = '#520a28';
+              ctx.globalAlpha = 0.68 * depthDim * rawOpen;
+              for (let sp = 0; sp < 7; sp++) {
+                const t = 0.18 + sp * 0.07;
+                const sx = petalLen * t;
+                const sy = ((sp % 2 === 0 ? 1 : -1) * petalWid * (0.14 + (sp % 3) * 0.08));
+                ctx.beginPath();
+                ctx.arc(sx, sy, Math.max(0.75, box.scale * 0.62), 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+
+            ctx.globalAlpha = 1;
+            ctx.restore();
+          }
+        }
+
+        // Open throat star + 6 curved stamens + dark-amber anthers
+        if (rawOpen > 0.45) {
+          const stAlpha = clamp((rawOpen - 0.45) / 0.45, 0, 1);
+          ctx.globalAlpha = stAlpha * depthDim;
+
+          // Lime-green throat star
+          ctx.fillStyle = '#bedc6e';
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(1.8, r * 0.12), 0, Math.PI * 2);
+          ctx.fill();
+
+          // 6 curved filaments & dark-copper anthers
+          for (let s = 0; s < 6; s++) {
+            const sa = (s * Math.PI * 2) / 6 + 0.25;
+            const sl = r * 0.34;
+            const ex = Math.cos(sa) * sl;
+            const ey = Math.sin(sa) * sl;
+            const cx = Math.cos(sa + 0.18) * sl * 0.55;
+            const cy = Math.sin(sa + 0.18) * sl * 0.55;
+
+            ctx.strokeStyle = '#d4ea88';
+            ctx.lineWidth = Math.max(0.8, box.scale * 0.6);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(cx, cy, ex, ey);
+            ctx.stroke();
+
+            // Rich reddish-brown pollen anther
+            ctx.save();
+            ctx.translate(ex, ey);
+            ctx.rotate(sa + 1.2);
+            ctx.fillStyle = '#7c2b12';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, Math.max(1.4, box.scale * 1.4), Math.max(0.8, box.scale * 0.75), 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#e69b2e';
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(0.7, box.scale * 0.55), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Center pistil tip
+          ctx.fillStyle = '#edf8b4';
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(1.0, r * 0.045), 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.globalAlpha = 1;
+        }
+
+        ctx.restore();
+      }
+
+      function renderFrame(now) {
+        const vp = getViewportSize();
+        if (vp.w <= 0 || vp.h <= 0) {
+          requestAnimationFrame(renderFrame);
+          return;
+        }
+        if (vp.w !== width || vp.h !== height) {
+          resize(vp.w, vp.h);
+        }
+
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsed = Math.max(0, (now - startTime) / 1000);
+        const time = now / 1000;
+
+        actx.fillStyle = '#000000';
+        actx.fillRect(0, 0, artW, artH);
+
+        const boxSize = Math.min(artW * 0.96, artH * 0.94);
+        const box = {
+          x: (artW - boxSize) * 0.5,
+          y: (artH - boxSize) * 0.5,
+          size: boxSize,
+          scale: boxSize / 260,
+        };
+
+        // Render back-to-front by depth layer (0 -> 1 -> 2)
+        for (let depth = 0; depth <= 2; depth++) {
+          for (const stem of STEMS) {
+            if (stem.depth === depth) {
+              drawStem(actx, stem, (elapsed - stem.delay) / stem.dur, box, time);
+            }
+          }
+          for (const leaf of LEAVES) {
+            if (leaf.depth === depth) {
+              drawLeaf(actx, leaf, (elapsed - leaf.delay) / 1.05, box, time);
+            }
+          }
+          for (const spray of WHITE_SPRAYS) {
+            if (spray.depth === depth) {
+              drawWhiteSpray(actx, spray, elapsed, box, time);
+            }
+          }
+          for (const lily of LILIES) {
+            if (lily.depth === depth) {
+              drawLily(actx, lily, elapsed, box, time);
+            }
+          }
+        }
+
+        if (customMessage && elapsed > 4.6 && !dedicationEl.classList.contains('visible')) {
+          dedicationEl.classList.add('visible');
+        }
+
+        // Clear screen canvas
+        sctx.fillStyle = '#000000';
+        sctx.fillRect(0, 0, width, height);
+
+        // Very subtle ambient glow behind crisp ASCII characters
+        sctx.save();
+        sctx.globalAlpha = 0.08;
+        sctx.drawImage(artCanvas, 0, 0, width, height);
+        sctx.restore();
+
+        // 2x2 supersampled ASCII grid conversion
+        const imgData = actx.getImageData(0, 0, artW, artH).data;
+        const offsetX = (width - cols * cellW) * 0.5;
+        const offsetY = (height - rows * cellH) * 0.5;
+
+        for (let r = 0; r < rows; r++) {
+          const py = offsetY + r * cellH;
+          const ay0 = clamp(Math.floor((py / height) * artH), 0, artH - 1);
+          const ay1 = clamp(Math.floor(((py + cellH * 0.55) / height) * artH), 0, artH - 1);
+
+          for (let c = 0; c < cols; c++) {
+            const px = offsetX + c * cellW;
+            const ax0 = clamp(Math.floor((px / width) * artW), 0, artW - 1);
+            const ax1 = clamp(Math.floor(((px + cellW * 0.55) / width) * artW), 0, artW - 1);
+
+            const i00 = (ay0 * artW + ax0) * 4;
+            const i10 = (ay0 * artW + ax1) * 4;
+            const i01 = (ay1 * artW + ax0) * 4;
+            const i11 = (ay1 * artW + ax1) * 4;
+
+            const red   = (imgData[i00]     + imgData[i10]     + imgData[i01]     + imgData[i11]) >> 2;
+            const green = (imgData[i00 + 1] + imgData[i10 + 1] + imgData[i01 + 1] + imgData[i11 + 1]) >> 2;
+            const blue  = (imgData[i00 + 2] + imgData[i10 + 2] + imgData[i01 + 2] + imgData[i11 + 2]) >> 2;
+
+            const maxC = Math.max(red, green, blue);
+            if (maxC < 12) continue;
+
+            const lum = (0.299 * red + 0.587 * green + 0.114 * blue) / 255;
+            const cellHash = hash2D(c, r);
+            const shimmer = Math.sin(time * 2.1 + c * 0.45 + r * 0.61) * 0.045;
+            const tex = (cellHash - 0.5) * 0.20;
+            const norm = clamp(lum + shimmer + tex, 0.08, 0.99);
+
+            let ramp = PETAL_RAMP;
+            if (green > red * 1.1 && green > blue * 1.15) {
+              ramp = FOLIAGE_RAMP;
+            } else if (red > 200 && green > 190 && blue > 180) {
+              ramp = WHITE_RAMP;
+            }
+
+            const ch = ramp[Math.floor(norm * (ramp.length - 1))];
+            if (ch === ' ') continue;
+
+            const boost = 1.24;
+            const rr = Math.min(255, Math.floor(red * boost));
+            const gg = Math.min(255, Math.floor(green * boost));
+            const bb = Math.min(255, Math.floor(blue * boost));
+
+            sctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+            sctx.fillText(ch, px, py);
+          }
+        }
+
+        requestAnimationFrame(renderFrame);
+      }
+
+      function replay() {
+        startTime = performance.now();
+        dedicationEl.classList.remove('visible');
+      }
+
+      replayBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        replay();
+      });
+
+      canvas.addEventListener('click', () => {
+        replay();
+      });
+
+      noteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        noteInput.value = customMessage;
+        noteModal.classList.add('open');
+        noteInput.focus();
+      });
+
+      cancelNoteBtn.addEventListener('click', () => {
+        noteModal.classList.remove('open');
+      });
+
+      saveNoteBtn.addEventListener('click', () => {
+        customMessage = noteInput.value.trim();
+        dedicationEl.textContent = customMessage;
+        if (customMessage) {
+          dedicationEl.classList.add('visible');
+        } else {
+          dedicationEl.classList.remove('visible');
+        }
+        try {
+          const url = new URL(window.location.href);
+          if (customMessage) url.searchParams.set('msg', customMessage);
+          else url.searchParams.delete('msg');
+          window.history.replaceState({}, '', url);
+        } catch (_) {}
+        noteModal.classList.remove('open');
+      });
+
+      noteModal.addEventListener('click', (e) => {
+        if (e.target === noteModal) noteModal.classList.remove('open');
+      });
+
+      window.addEventListener('resize', () => resize());
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(() => resize()).observe(document.body);
+      }
+
+      resize();
+      requestAnimationFrame(renderFrame);
+    })();
+  </script>
+</body>
+</html>
